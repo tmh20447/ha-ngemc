@@ -1,0 +1,38 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "North Georgia EMC",
+        "description": "Sign in with your North Georgia EMC member portal account (the same username and password you use at billing.ngemc.com).",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate North Georgia EMC",
+        "description": "Your NGEMC credentials need to be updated.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Incorrect username or password.",
+      "cannot_connect": "Could not reach the NGEMC portal. Try again shortly.",
+      "unknown": "Unexpected error. Check the logs."
+    },
+    "abort": {
+      "already_configured": "This NGEMC account is already set up.",
+      "reauth_successful": "Re-authentication was successful."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "last_day_kwh": { "name": "Last day usage" },
+      "last_reading": { "name": "Meter reading" },
+      "last_usage_day": { "name": "Last usage date" }
+    }
+  }
+}
