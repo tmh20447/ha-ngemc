@@ -19,7 +19,7 @@ CONF_SERVICE_ADDRESS = "service_address"
 
 # The NGEMC member self-service portal (SEDC / DNN based)
 BASE_URL = "https://billing.ngemc.com/onlineportal"
-LOGIN_PATH = "/Login"
+LOGIN_PATH = "/Customer-Login"
 USAGE_HISTORY_PATH = "/My-Account/Usage-History"
 DAILY_USAGE_API = "/DesktopModules/MeterUsage/API/MeterData.aspx/GetDailyUsageData"
 INTERVAL_CHECK_API = (

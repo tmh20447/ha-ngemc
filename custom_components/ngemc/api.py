@@ -185,10 +185,12 @@ class NgemcClient:
         data = dict(form.fields)
         data[form.username_field] = self._username
         data[form.password_field] = self._password
-        if form.submit_field:
-            data.setdefault(form.submit_field, "Login")
-        data.setdefault("__EVENTTARGET", "")
-        data.setdefault("__EVENTARGUMENT", "")
+        # DNN login is a LinkButton postback: fire it via __EVENTTARGET.
+        target_match = re.search(r'name="(dnn\$[^"]*lnkBPPlogin)"', page)
+        data["__EVENTTARGET"] = (
+            target_match.group(1) if target_match else "dnn$lnkBPPlogin"
+        )
+        data["__EVENTARGUMENT"] = ""
 
         headers = {**self._headers, "Content-Type": "application/x-www-form-urlencoded"}
         try:
