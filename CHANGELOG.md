@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.4 — Fix Energy statistics import on current Home Assistant
+
+### Fixed
+- **Usage never reached the Energy dashboard ("Statistics metadata must specify mean_type").** Current Home Assistant releases require `mean_type` and `unit_class` on imported statistics and no longer accept the old `has_mean` flag. The integration now sends both, so your daily kWh history imports.
+
+### Changed
+- Minimum Home Assistant version raised to 2025.11.0, the first release that supports these statistics fields.
+
+### Upgrading
+Update through HACS and restart Home Assistant. The first refresh after the update backfills up to two years of daily usage.
+
 ## v0.1.3 — Fix setup crash, add icon
 
 ### Fixed

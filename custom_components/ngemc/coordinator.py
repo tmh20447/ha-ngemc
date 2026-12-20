@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.models import (
     StatisticData,
+    StatisticMeanType,
     StatisticMetaData,
 )
 from homeassistant.components.recorder.statistics import (
@@ -22,6 +23,7 @@ import aiohttp
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import EnergyConverter
 
 from .api import (
     AccountInfo,
@@ -165,11 +167,12 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             return
 
         metadata = StatisticMetaData(
-            has_mean=False,
+            mean_type=StatisticMeanType.NONE,
             has_sum=True,
             name=f"NGEMC energy{' ' + self.account.service_address if self.account.service_address else ''}",
             source=DOMAIN,
             statistic_id=stat_id,
+            unit_class=EnergyConverter.UNIT_CLASS,
             unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         )
         async_add_external_statistics(self.hass, metadata, points)
