@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.7 — Diagnostics download
+
+### Added
+- **Download diagnostics.** The integration's menu now has **Download diagnostics**. It includes the integration's settings and the last few raw daily records from the NGEMC portal, with your username, password, account, meter and address redacted. Attach it when reporting a problem; it also shows which fields (such as billed cost) the portal returns for your account.
+
+### Upgrading
+Update through HACS and restart Home Assistant. No setup changes are needed.
+
 ## v0.1.6 — Fix the price setting
 
 ### Fixed

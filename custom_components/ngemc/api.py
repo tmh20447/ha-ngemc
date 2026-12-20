@@ -188,6 +188,8 @@ class NgemcClient:
         self._username = username
         self._password = password
         self._logged_in = False
+        # Last few raw daily records, kept for the diagnostics download.
+        self.last_daily_items: list[dict] = []
 
     @property
     def _headers(self) -> dict[str, str]:
@@ -332,6 +334,7 @@ class NgemcClient:
         }
         data = await self._post_json(DAILY_USAGE_API, payload)
         items = ((data or {}).get("d") or {}).get("Items") or []
+        self.last_daily_items = list(items[-3:])
         results: list[DailyUsage] = []
         for item in items:
             day = _parse_date(item.get("DAILYTIMESTAMP") or item.get("DAILYTIMESTAMPFORMAT"))
