@@ -167,6 +167,11 @@ class NgemcClient:
         """Perform the DNN forms login, populating the session cookie jar."""
         login_url = BASE_URL + LOGIN_PATH
         try:
+            # Establish an ASP.NET/DNN session cookie before the login post.
+            async with self._session.get(
+                BASE_URL + "/", headers=self._headers, allow_redirects=True
+            ) as pre:
+                await pre.read()
             async with self._session.get(
                 login_url, headers=self._headers, allow_redirects=True
             ) as resp:
@@ -176,6 +181,13 @@ class NgemcClient:
             raise NgemcApiError(f"Could not reach the NGEMC portal: {err}") from err
 
         form = _build_login_form(page, action)
+        _LOGGER.warning(
+            "NGEMC login GET: hidden=%d user_field=%s pass_field=%s cookies=%s",
+            len(form.fields),
+            bool(form.username_field),
+            bool(form.password_field),
+            sorted(c.key for c in self._session.cookie_jar),
+        )
         if not form.username_field or not form.password_field:
             raise NgemcAuthError(
                 "Could not locate the login form on the NGEMC portal "
@@ -205,12 +217,17 @@ class NgemcClient:
         except aiohttp.ClientError as err:
             raise NgemcApiError(f"Login request failed: {err}") from err
 
+        _LOGGER.warning(
+            "NGEMC login POST: final=%s auth_cookie=%s cookies=%s body_len=%d",
+            final_url,
+            self._has_auth_cookie(),
+            sorted(c.key for c in self._session.cookie_jar),
+            len(body),
+        )
         # On success the portal redirects away from the login page.
         if "customer-login" in final_url and not self._has_auth_cookie():
-            if "incorrect" in body.lower() or "invalid" in body.lower():
-                raise NgemcAuthError("Incorrect username or password.")
             raise NgemcAuthError(
-                "Login did not succeed. The portal login flow may have changed."
+                f"Login did not succeed (final={final_url})."
             )
         self._logged_in = True
 
