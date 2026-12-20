@@ -86,6 +86,8 @@ class _Form:
     username_field: str = ""
     password_field: str = ""
     submit_field: str = ""
+    submit_value: str = ""
+    submit_is_primary: bool = False
 
 
 def _parse_inputs(page_html: str) -> list[dict[str, str]]:
@@ -110,6 +112,14 @@ def _find_hidden_by_suffix(page_html: str, suffix: str) -> str | None:
     return None
 
 
+def _origin(url: str) -> str:
+    """Return ``scheme://host`` for ``url`` (used for the Origin header)."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
 def _build_login_form(page_html: str, action_url: str) -> _Form:
     """Collect every hidden field and locate the username/password/submit controls."""
     form = _Form(action=action_url)
@@ -120,7 +130,11 @@ def _build_login_form(page_html: str, action_url: str) -> _Form:
         itype = (attrs.get("type") or "text").lower()
         ident = (attrs.get("id") or name).lower()
 
-        if itype in ("hidden", "submit") or name.startswith("__"):
+        # Carry every hidden/state field verbatim. Submit buttons are handled
+        # separately below: a browser posts only the *one* button it clicked,
+        # so blindly forwarding all of them (e.g. the MFA/secondary buttons)
+        # makes DNN run the wrong handler and the login silently no-ops.
+        if itype == "hidden" or name.startswith("__"):
             form.fields[name] = attrs.get("value", "")
 
         if itype == "password" and not form.password_field:
@@ -137,10 +151,22 @@ def _build_login_form(page_html: str, action_url: str) -> _Form:
         ):
             form.username_field = name
 
-        if ident.endswith("cmdlogin") or (
-            itype == "submit" and "login" in (attrs.get("value", "").lower() + ident)
-        ):
-            form.submit_field = name
+        if itype == "submit":
+            name_l = name.lower()
+            value = attrs.get("value", "")
+            if name_l.endswith("mfalogin") or name_l.endswith("button1"):
+                # MFA / secondary submit buttons: never use for the password step.
+                pass
+            elif (name_l.endswith("btnlogin") or ident.endswith("cmdlogin")):
+                if not form.submit_is_primary:
+                    form.submit_field = name
+                    form.submit_value = value
+                    form.submit_is_primary = True
+            elif not form.submit_field and (
+                "login" in (value.lower() + ident) or "sign in" in value.lower()
+            ):
+                form.submit_field = name
+                form.submit_value = value
 
     return form
 
@@ -166,12 +192,14 @@ class NgemcClient:
     async def async_login(self) -> None:
         """Perform the DNN forms login, populating the session cookie jar."""
         login_url = BASE_URL + LOGIN_PATH
+        origin = _origin(BASE_URL)
         try:
-            # Establish an ASP.NET/DNN session cookie before the login post.
+            # Prime the DNN session so the login page issues the ASP.NET
+            # session + antiforgery cookies the POST is validated against.
             async with self._session.get(
                 BASE_URL + "/", headers=self._headers, allow_redirects=True
-            ) as pre:
-                await pre.read()
+            ):
+                pass
             async with self._session.get(
                 login_url, headers=self._headers, allow_redirects=True
             ) as resp:
@@ -181,13 +209,6 @@ class NgemcClient:
             raise NgemcApiError(f"Could not reach the NGEMC portal: {err}") from err
 
         form = _build_login_form(page, action)
-        _LOGGER.warning(
-            "NGEMC login GET: hidden=%d user_field=%s pass_field=%s cookies=%s",
-            len(form.fields),
-            bool(form.username_field),
-            bool(form.password_field),
-            sorted(c.key for c in self._session.cookie_jar),
-        )
         if not form.username_field or not form.password_field:
             raise NgemcAuthError(
                 "Could not locate the login form on the NGEMC portal "
@@ -197,47 +218,34 @@ class NgemcClient:
         data = dict(form.fields)
         data[form.username_field] = self._username
         data[form.password_field] = self._password
-        # The portal submits login as a plain form post: empty __EVENTTARGET,
-        # plaintext credentials. Match that exactly.
         data["__EVENTTARGET"] = ""
         data["__EVENTARGUMENT"] = ""
+        if form.submit_field:
+            data[form.submit_field] = form.submit_value or "Sign In"
 
         headers = {
             **self._headers,
             "Content-Type": "application/x-www-form-urlencoded",
-            "Referer": BASE_URL + LOGIN_PATH,
-            "Origin": "https://billing.ngemc.com",
+            "Referer": login_url,
+            "Origin": origin,
         }
         try:
             async with self._session.post(
                 form.action, data=data, headers=headers, allow_redirects=True
             ) as resp:
-                body = await resp.text()
-                final_url = str(resp.url).lower()
+                await resp.text()
+                final_url = str(resp.url)
         except aiohttp.ClientError as err:
             raise NgemcApiError(f"Login request failed: {err}") from err
 
-        _LOGGER.warning(
-            "NGEMC login POST: final=%s auth_cookie=%s cookies=%s body_len=%d",
-            final_url,
-            self._has_auth_cookie(),
-            sorted(c.key for c in self._session.cookie_jar),
-            len(body),
-        )
-        # On success the portal redirects away from the login page.
-        if "customer-login" in final_url and not self._has_auth_cookie():
-            raise NgemcAuthError(
-                f"Login did not succeed (final={final_url})."
-            )
+        # A successful DNN login redirects away from the login page. Rejected
+        # credentials re-render the login page at the same URL, so "still on
+        # the login page" is the reliable failure signal — the portal keeps us
+        # authenticated via the ASP.NET session, not a named auth cookie.
+        login_marker = LOGIN_PATH.strip("/").lower()
+        if login_marker and login_marker in final_url.lower():
+            raise NgemcAuthError("Incorrect username or password.")
         self._logged_in = True
-
-    def _has_auth_cookie(self) -> bool:
-        for cookie in self._session.cookie_jar:
-            if cookie.key.upper().startswith(".ASPXAUTH") or cookie.key.startswith(
-                ".DOTNETNUKE"
-            ):
-                return True
-        return False
 
     async def async_get_account_info(self) -> AccountInfo:
         """Read the account identifiers the usage endpoints require."""
