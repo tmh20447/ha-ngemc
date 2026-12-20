@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.6 — Fix the price setting
+
+### Fixed
+- **Configure failed with "Config flow could not be loaded: 400: Bad Request".** The price field used a step of 0.00001, below the minimum Home Assistant's number selector accepts (0.001), so the options form couldn't load. It now accepts a price to any precision.
+
+### Upgrading
+Update through HACS and restart Home Assistant. No other changes; your cost history is kept.
+
 ## v0.1.5 — Energy cost tracking
 
 ### Added

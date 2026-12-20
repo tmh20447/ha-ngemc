@@ -162,7 +162,7 @@ class NgemcOptionsFlow(OptionsFlow):
                     selector.NumberSelectorConfig(
                         min=0,
                         max=2,
-                        step=0.00001,
+                        step="any",
                         mode=selector.NumberSelectorMode.BOX,
                         unit_of_measurement=f"{self.hass.config.currency}/kWh",
                     )
