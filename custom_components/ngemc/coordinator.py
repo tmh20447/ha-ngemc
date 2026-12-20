@@ -62,7 +62,7 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             hass, auto_cleanup=False, cookie_jar=aiohttp.CookieJar()
         )
         self.client = NgemcClient(
-            session,
+            self.session,
             entry.data[CONF_USERNAME],
             entry.data[CONF_PASSWORD],
         )

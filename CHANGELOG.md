@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.3 — Fix setup crash from v0.1.2
+
+### Fixed
+- **Setup crashed with `NameError: name 'session' is not defined`.** v0.1.2 renamed the updater's HTTP session but left one reference under the old name, so the integration failed before it could sign in. That reference now points at the private session.
+
+### Upgrading
+Update through HACS and restart Home Assistant. No setup changes are needed.
+
 ## v0.1.2 — Fix setup sign-in failure
 
 ### Fixed
