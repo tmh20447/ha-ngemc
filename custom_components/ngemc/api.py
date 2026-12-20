@@ -185,29 +185,32 @@ class NgemcClient:
         data = dict(form.fields)
         data[form.username_field] = self._username
         data[form.password_field] = self._password
-        # DNN login is a LinkButton postback: fire it via __EVENTTARGET.
-        target_match = re.search(r'name="(dnn\$[^"]*lnkBPPlogin)"', page)
-        data["__EVENTTARGET"] = (
-            target_match.group(1) if target_match else "dnn$lnkBPPlogin"
-        )
+        # The portal submits login as a plain form post: empty __EVENTTARGET,
+        # plaintext credentials. Match that exactly.
+        data["__EVENTTARGET"] = ""
         data["__EVENTARGUMENT"] = ""
 
-        headers = {**self._headers, "Content-Type": "application/x-www-form-urlencoded"}
+        headers = {
+            **self._headers,
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Referer": BASE_URL + LOGIN_PATH,
+            "Origin": "https://billing.ngemc.com",
+        }
         try:
             async with self._session.post(
                 form.action, data=data, headers=headers, allow_redirects=True
             ) as resp:
                 body = await resp.text()
+                final_url = str(resp.url).lower()
         except aiohttp.ClientError as err:
             raise NgemcApiError(f"Login request failed: {err}") from err
 
-        if not self._has_auth_cookie():
-            # DNN re-renders the login page with an error when credentials are wrong.
-            if "password" in body.lower() and "incorrect" in body.lower():
+        # On success the portal redirects away from the login page.
+        if "customer-login" in final_url and not self._has_auth_cookie():
+            if "incorrect" in body.lower() or "invalid" in body.lower():
                 raise NgemcAuthError("Incorrect username or password.")
             raise NgemcAuthError(
-                "Login did not succeed (no auth cookie was set). "
-                "Check the credentials, or the portal login may have changed."
+                "Login did not succeed. The portal login flow may have changed."
             )
         self._logged_in = True
 
