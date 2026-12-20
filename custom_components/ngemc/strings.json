@@ -44,6 +44,12 @@
       },
       "last_bill_rate": {
         "name": "Electricity rate"
+      },
+      "cycle_kwh": {
+        "name": "Usage this billing period"
+      },
+      "bill_to_date": {
+        "name": "Bill to date"
       }
     }
   },
@@ -51,9 +57,10 @@
     "step": {
       "init": {
         "title": "North Georgia EMC options",
-        "description": "The cost statistic uses your actual NGEMC bills: each day's kWh is priced at the all-in rate of the bill that covers it (bill amount divided by bill kWh, so fees and taxes are included). Days you haven't been billed for yet use your latest bill's rate and are corrected when the next bill posts. This price is only used for days no bill covers, such as before your first bill.",
+        "description": "The cost statistic uses your actual NGEMC bills: each day's kWh is priced at the all-in rate of the bill that covers it (bill amount divided by bill kWh, so fees and taxes are included). Days you haven't been billed for yet use your latest bill's rate and are corrected when the next bill posts. This price is only used for days no bill covers, such as before your first bill. The monthly fixed fee (NGEMC's Grid Support Fee) is used for the Bill to date estimate: the fee plus this period's kWh at your last bill's energy rate.",
         "data": {
-          "price_per_kwh": "Fallback price per kWh"
+          "price_per_kwh": "Fallback price per kWh",
+          "monthly_fee": "Monthly fixed fee"
         }
       }
     }

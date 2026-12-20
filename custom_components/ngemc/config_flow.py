@@ -23,6 +23,8 @@ import homeassistant.helpers.config_validation as cv
 
 from .api import NgemcApiError, NgemcAuthError, NgemcClient
 from .const import (
+    CONF_MONTHLY_FEE,
+    DEFAULT_MONTHLY_FEE,
     CONF_ACCOUNT,
     CONF_KEYMBR,
     CONF_PRICE,
@@ -156,6 +158,7 @@ class NgemcOptionsFlow(OptionsFlow):
             return self.async_create_entry(data=user_input)
 
         current = self.config_entry.options.get(CONF_PRICE, DEFAULT_PRICE)
+        fee = self.config_entry.options.get(CONF_MONTHLY_FEE, DEFAULT_MONTHLY_FEE)
         schema = vol.Schema(
             {
                 vol.Required(CONF_PRICE, default=current): selector.NumberSelector(
@@ -165,6 +168,15 @@ class NgemcOptionsFlow(OptionsFlow):
                         step="any",
                         mode=selector.NumberSelectorMode.BOX,
                         unit_of_measurement=f"{self.hass.config.currency}/kWh",
+                    )
+                ),
+                vol.Required(CONF_MONTHLY_FEE, default=fee): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0,
+                        max=500,
+                        step="any",
+                        mode=selector.NumberSelectorMode.BOX,
+                        unit_of_measurement=self.hass.config.currency,
                     )
                 ),
             }

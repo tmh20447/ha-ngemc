@@ -69,6 +69,22 @@ SENSORS: tuple[NgemcSensorDescription, ...] = (
         value_fn=lambda d: d.get("last_bill_rate"),
     ),
     NgemcSensorDescription(
+        key="cycle_kwh",
+        translation_key="cycle_kwh",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL,
+        value_fn=lambda d: d.get("cycle_kwh"),
+    ),
+    NgemcSensorDescription(
+        key="bill_to_date",
+        translation_key="bill_to_date",
+        device_class=SensorDeviceClass.MONETARY,
+        currency_unit="",
+        suggested_display_precision=2,
+        value_fn=lambda d: d.get("bill_to_date"),
+    ),
+    NgemcSensorDescription(
         key="last_usage_day",
         translation_key="last_usage_day",
         device_class=SensorDeviceClass.DATE,
@@ -124,9 +140,16 @@ class NgemcSensor(CoordinatorEntity[NgemcCoordinator], SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict | None:
+        data = self.coordinator.data or {}
+        if self.entity_description.key in ("bill_to_date", "cycle_kwh"):
+            return {
+                "period_start": data.get("cycle_start"),
+                "days": data.get("cycle_days"),
+                "energy_rate": data.get("cycle_energy_rate"),
+                "monthly_fee": data.get("monthly_fee"),
+            }
         if self.entity_description.key != "last_bill_amount":
             return None
-        data = self.coordinator.data or {}
         return {
             "billing_date": data.get("last_bill_date"),
             "kwh": data.get("last_bill_kwh"),

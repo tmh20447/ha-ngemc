@@ -46,6 +46,8 @@ from .const import (
     CONF_PASSWORD,
     CONF_PRICE,
     DEFAULT_PRICE,
+    CONF_MONTHLY_FEE,
+    DEFAULT_MONTHLY_FEE,
     CONF_SERVICE_ADDRESS,
     CONF_USERNAME,
     DOMAIN,
@@ -114,6 +116,10 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
         return float(self.entry.options.get(CONF_PRICE, DEFAULT_PRICE))
 
     @property
+    def monthly_fee(self) -> float:
+        return float(self.entry.options.get(CONF_MONTHLY_FEE, DEFAULT_MONTHLY_FEE))
+
+    @property
     def _name_suffix(self) -> str:
         addr = self.account.service_address
         return f" {addr}" if addr else ""
@@ -152,6 +158,12 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
                 # Append only the most recent days onto the existing series.
                 resume = await self._statistics_start_date()
                 start = max(resume, today - timedelta(days=RECENT_SYNC_DAYS))
+                # The cost rewrite starts at the newest bill period, so fetch from
+                # there too; otherwise days in that window are skipped and the
+                # cost running sum steps backwards. Also covers Bill to date.
+                cost_start = self._cost_window_start(bills)
+                if cost_start is not None:
+                    start = min(start, cost_start)
                 usage = await self.client.async_get_daily_usage(
                     self.account, start, today - timedelta(days=1)
                 )
@@ -173,6 +185,13 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
                 self.entry.async_create_background_task(
                     self.hass, self._async_backfill(), "ngemc_history_backfill"
                 )
+            # Probe only: report whether the meter offers hourly data.
+            try:
+                hourly_available = await self.client.async_interval_available(
+                    self.account
+                )
+            except Exception:  # noqa: BLE001 - never fail the update over a probe
+                hourly_available = None
         except NgemcInvalidCredentials as err:
             # The portal rejected the password: ask the user to sign in again.
             raise ConfigEntryAuthFailed(str(err)) from err
@@ -184,7 +203,11 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
         latest = usage[-1] if usage else None
         rated = [b for b in bills if b.rate]
         last_bill = rated[-1] if rated else None
+        cycle = self._current_cycle(usage, last_bill)
         return {
+            **cycle,
+            "hourly_available": hourly_available,
+            "monthly_fee": self.monthly_fee,
             "last_day": latest.day if latest else None,
             "last_day_kwh": latest.kwh if latest else None,
             "last_reading": latest.end_reading if latest else None,
@@ -199,6 +222,34 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             "last_bill_rate": round(last_bill.rate, 5) if last_bill else None,
             "bills_found": len(rated),
             "backfill_complete": done,
+        }
+
+    # ---- current billing cycle ----------------------------------------------
+
+    def _current_cycle(self, usage: list[DailyUsage], last_bill: Bill | None) -> dict:
+        """Usage and estimated bill since the newest bill's meter read.
+
+        Estimate = monthly fee + cycle kWh x energy rate, where the energy rate is
+        the last bill with the fixed fee taken out: (amount - fee) / kWh.
+        Only available once the history backfill is done (usage is empty before).
+        """
+        empty = {"cycle_kwh": None, "bill_to_date": None}
+        if last_bill is None or not last_bill.kwh or not usage:
+            return empty
+        if usage[0].day > last_bill.read_date + timedelta(days=1):
+            return empty  # fetched window doesn't reach back to the period start
+        days = [d for d in usage if d.day > last_bill.read_date]
+        cycle_kwh = round(sum(d.kwh for d in days), 3)
+        fee = self.monthly_fee
+        energy_rate = (last_bill.amount - fee) / last_bill.kwh
+        if energy_rate <= 0:
+            energy_rate = last_bill.rate or self.price
+        return {
+            "cycle_kwh": cycle_kwh,
+            "bill_to_date": round(fee + cycle_kwh * energy_rate, 2),
+            "cycle_start": last_bill.read_date + timedelta(days=1),
+            "cycle_days": len(days),
+            "cycle_energy_rate": round(energy_rate, 5),
         }
 
     # ---- one-time history backfill (background, chunked) ----------------------

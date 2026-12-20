@@ -27,6 +27,9 @@ CONF_PRICE = "price_per_kwh"
 # Fallback price for days no bill covers (before your first bill).
 # NGEMC Residential (RS) energy charge 8.518c + monthly fuel cost (~2.52c, Sept 2026)
 DEFAULT_PRICE = 0.1104
+CONF_MONTHLY_FEE = "monthly_fee"
+# NGEMC Residential monthly Grid Support Fee (fixed charge on every bill).
+DEFAULT_MONTHLY_FEE = 26.56
 
 # The NGEMC member self-service portal (SEDC / DNN based)
 BASE_URL = "https://billing.ngemc.com/onlineportal"

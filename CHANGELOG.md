@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.2.1 — Bill to date
+
+### Added
+- **Bill to date** sensor: an estimate of your next bill so far. It is the monthly fixed fee (NGEMC's Grid Support Fee, $26.56 by default) plus the kWh you've used since your last meter read, priced at your last bill's energy rate with the fee taken out. Attributes show the period start, number of days, energy rate and fee.
+- **Usage this billing period** sensor: kWh since your last bill's meter read.
+- **Monthly fixed fee** setting under **Configure**, in case the fee changes.
+- Diagnostics now show whether your meter offers hourly data (`hourly_available`). Hourly usage in the Energy dashboard will come in a later version for meters that have it.
+
+### Fixed
+- After the history import, a refresh only re-read the last 21 days but rewrote cost from the start of the newest bill period, so days in between were skipped and the cost total could step backwards. Refreshes now read from the start of the newest bill period.
+
+### Upgrading
+Update through HACS and restart Home Assistant. No setup changes are needed.
+
+## v0.2.0 — Import history in the background
+
+### Fixed
+- Setup no longer blocks while two years of history are imported. The import now runs in the background in 30-day chunks, so Home Assistant's startup watchdog can't restart core in a loop on a busy system.
+
 ## v0.1.9 — Fix reading your bills
 
 ### Fixed
