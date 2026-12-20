@@ -25,6 +25,7 @@ import aiohttp
 from .const import (
     ACCOUNT_HISTORY_PATH,
     BASE_URL,
+    BILL_HISTORY_API,
     DAILY_USAGE_API,
     INTERVAL_CHECK_API,
     INTERVAL_DATA_API,
@@ -308,10 +309,11 @@ class NgemcClient:
         )
 
     async def async_get_bills(self) -> list[Bill]:
-        """Read Billing History (Account History page), oldest first.
+        """Read Billing History, oldest first.
 
-        Rows are: View | Billing Date | Due Date | Meter Read Date | kWh | Bill Type |
-        Bill Amount. Rows that don't fit that shape (headers, payments) are skipped.
+        The Account History page fills its table from
+        ``AccountHistoryController.aspx/GetAccountHistory``; the identifiers that call
+        needs (key, mbrSep, param422, isPPM) are JavaScript variables on that page.
         """
         if not self._logged_in:
             await self.async_login()
@@ -321,8 +323,34 @@ class NgemcClient:
             ) as resp:
                 page = await resp.text()
         except aiohttp.ClientError as err:
-            raise NgemcApiError(f"Could not load the billing history: {err}") from err
-        return parse_bills(page)
+            raise NgemcApiError(f"Could not load the billing history page: {err}") from err
+
+        def js_var(name: str) -> str:
+            match = re.search(rf"var\s+{name}\s*=\s*'([^']*)'", page)
+            return match.group(1) if match else ""
+
+        key, mbr_sep = js_var("key"), js_var("mbrSep")
+        if not key or not mbr_sep:
+            raise NgemcApiError("Could not read the billing history identifiers (portal changed?).")
+        payload = {
+            "key": key,
+            "mbrSep": mbr_sep,
+            "date": "",
+            "from": "pageLoad",
+            "param422": js_var("param422"),
+            "isPPM": js_var("isPPM") or "0",
+        }
+        data = await self._post_json(BILL_HISTORY_API, payload)
+        body = (data or {}).get("d")
+        if isinstance(body, str):
+            import json  # local import keeps module import light
+
+            try:
+                body = json.loads(body)
+            except ValueError:
+                body = {}
+        items = (((body or {}).get("BillHistory") or {}).get("HistoryItems")) or []
+        return parse_bill_items(items)
 
     async def _post_json(self, path: str, payload: dict) -> dict:
         headers = {
@@ -439,6 +467,21 @@ class NgemcClient:
             results.append(IntervalUsage(start=ts, kwh=kwh))
         results.sort(key=lambda i: i.start)
         return results
+
+
+def parse_bill_items(items: list[dict]) -> list[Bill]:
+    """Turn the history API's bill items into bills, oldest first."""
+    bills: list[Bill] = []
+    for item in items:
+        b_date = _parse_date(item.get("BillingDate"))
+        r_date = _parse_date(item.get("MeterReadDate"))
+        kwh = _to_float(item.get("TotalKwh") or item.get("NetKWH"))
+        amount = _to_float(str(item.get("Balance") or "").replace("$", ""))
+        if b_date is None or r_date is None or kwh is None or amount is None:
+            continue
+        bills.append(Bill(b_date, r_date, kwh, amount, str(item.get("BillType") or "").upper()))
+    bills.sort(key=lambda b: (b.read_date, b.billing_date))
+    return bills
 
 
 def parse_bills(page_html: str) -> list[Bill]:

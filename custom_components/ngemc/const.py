@@ -18,7 +18,7 @@ CONF_METER = "meter"
 CONF_SERVICE_ADDRESS = "service_address"
 
 # Cost statistic: version of the calculation. Bumping it rebuilds the whole series once.
-COST_VERSION = 2  # 2 = billed rate per bill period (v0.1.8)
+COST_VERSION = 3  # 3 = billed rate per bill period, bills from the history API (v0.1.9)
 # Assumed length of the oldest bill's period when no earlier read date is known.
 FIRST_BILL_PERIOD_DAYS = 31
 
@@ -33,6 +33,7 @@ BASE_URL = "https://billing.ngemc.com/onlineportal"
 LOGIN_PATH = "/Customer-Login"
 USAGE_HISTORY_PATH = "/My-Account/Usage-History"
 ACCOUNT_HISTORY_PATH = "/My-Account/Account-History"
+BILL_HISTORY_API = "/DesktopModules/PortalApi/Api/AccountHistoryController.aspx/GetAccountHistory"
 DAILY_USAGE_API = "/DesktopModules/MeterUsage/API/MeterData.aspx/GetDailyUsageData"
 INTERVAL_CHECK_API = (
     "/DesktopModules/MeterUsage/API/MeterData.aspx/CheckIntervalUsageDataAvailability"

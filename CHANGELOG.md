@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.9 — Fix reading your bills
+
+### Fixed
+- **v0.1.8 couldn't find any bills, so cost still used the fallback price and the Last bill / Electricity rate sensors showed "unknown".** The Billing History table isn't in the page's HTML; the portal fills it in afterwards from a separate request. The integration now reads that request (`AccountHistoryController.aspx/GetAccountHistory`) directly.
+- The one-time recalculation of your cost history now only counts as done once real bills were used. Updating to this version runs it again, so past months line up with your bills.
+
+### Upgrading
+Update through HACS and restart Home Assistant. No setup changes are needed.
+
 ## v0.1.8 — Cost from your actual bills
 
 ### Changed

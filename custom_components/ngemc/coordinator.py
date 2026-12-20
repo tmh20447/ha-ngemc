@@ -157,7 +157,8 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             await self._async_rebuild_cost(
                 usage, bills, None if full_rebuild else cost_start
             )
-            if full_rebuild:
+            if full_rebuild and any(b.rate for b in bills):
+                # Only mark done once real bills were used; otherwise retry next time.
                 await self._store.async_save({"cost_version": COST_VERSION})
 
         latest = usage[-1] if usage else None
