@@ -17,7 +17,9 @@ from homeassistant.components.recorder.statistics import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+import aiohttp
+
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -54,7 +56,11 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             update_interval=UPDATE_INTERVAL,
         )
         self.entry = entry
-        session = async_get_clientsession(hass)
+        # Private session + cookie jar: the portal is cookie-authenticated and
+        # must not share (or clear) the cookies of HA's global session.
+        self.session = async_create_clientsession(
+            hass, auto_cleanup=False, cookie_jar=aiohttp.CookieJar()
+        )
         self.client = NgemcClient(
             session,
             entry.data[CONF_USERNAME],
@@ -66,6 +72,11 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             meter=entry.data.get(CONF_METER, ""),
             service_address=entry.data.get(CONF_SERVICE_ADDRESS, ""),
         )
+
+    async def async_close(self) -> None:
+        """Close the private HTTP session."""
+        if not self.session.closed:
+            await self.session.close()
 
     @property
     def _statistic_id(self) -> str:

@@ -193,6 +193,12 @@ class NgemcClient:
         """Perform the DNN forms login, populating the session cookie jar."""
         login_url = BASE_URL + LOGIN_PATH
         origin = _origin(BASE_URL)
+        # Start every login from a clean slate. A leftover (possibly expired)
+        # DNN session makes the portal bounce the POST back to the login page,
+        # which looks exactly like rejected credentials. This client always
+        # owns a private cookie jar, so clearing it touches nothing else.
+        self._session.cookie_jar.clear()
+        self._logged_in = False
         try:
             # Prime the DNN session so the login page issues the ASP.NET
             # session + antiforgery cookies the POST is validated against.

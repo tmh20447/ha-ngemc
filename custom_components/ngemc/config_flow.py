@@ -9,7 +9,9 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+import aiohttp
+
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 import homeassistant.helpers.config_validation as cv
 
 from .api import NgemcApiError, NgemcAuthError, NgemcClient
@@ -44,10 +46,15 @@ class NgemcConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _validate(self, username: str, password: str) -> dict[str, Any]:
         """Log in and return the config-entry data, or raise."""
-        session = async_get_clientsession(self.hass)
-        client = NgemcClient(session, username, password)
-        await client.async_login()
-        info = await client.async_get_account_info()
+        session = async_create_clientsession(
+            self.hass, auto_cleanup=False, cookie_jar=aiohttp.CookieJar()
+        )
+        try:
+            client = NgemcClient(session, username, password)
+            await client.async_login()
+            info = await client.async_get_account_info()
+        finally:
+            await session.close()
         return {
             CONF_USERNAME: username,
             CONF_PASSWORD: password,

@@ -17,7 +17,11 @@ type NgemcConfigEntry = ConfigEntry[NgemcCoordinator]
 async def async_setup_entry(hass: HomeAssistant, entry: NgemcConfigEntry) -> bool:
     """Set up North Georgia EMC from a config entry."""
     coordinator = NgemcCoordinator(hass, entry)
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except Exception:
+        await coordinator.async_close()
+        raise
 
     entry.runtime_data = coordinator
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
@@ -30,5 +34,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: NgemcConfigEntry) -> bo
     """Unload a config entry."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id, None)
+        coordinator = hass.data[DOMAIN].pop(entry.entry_id, None)
+        if coordinator is not None:
+            await coordinator.async_close()
     return unload_ok
