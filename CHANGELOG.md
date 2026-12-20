@@ -1,9 +1,12 @@
 # Changelog
 
-## v0.1.3 — Fix setup crash from v0.1.2
+## v0.1.3 — Fix setup crash, add icon
 
 ### Fixed
 - **Setup crashed with `NameError: name 'session' is not defined`.** v0.1.2 renamed the updater's HTTP session but left one reference under the old name, so the integration failed before it could sign in. That reference now points at the private session.
+
+### Added
+- **Integration icon.** A bundled icon (`custom_components/ngemc/brand/`) now shows in Home Assistant's integration list, in HACS and on GitHub.
 
 ### Upgrading
 Update through HACS and restart Home Assistant. No setup changes are needed.

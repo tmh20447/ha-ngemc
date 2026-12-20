@@ -1,3 +1,5 @@
+<p align="center"><img src="icon.png" alt="North Georgia EMC" width="128"></p>
+
 # North Georgia EMC for Home Assistant
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
