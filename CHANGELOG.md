@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.2 — Fix the latest day stuck at 0 kWh
+
+### Fixed
+- **The newest day could be stored as 0 kWh and never corrected.** The portal lists the latest day as 0 until it's posted, and the integration only ever added days after the newest one it had stored, so that 0 stayed in the Energy dashboard for good. Refreshes now rewrite every day they fetch (from the start of your current bill period), so a day stored early is corrected once the portal posts it, and trailing 0 kWh days are left out until they're posted. "Last day usage" now shows the latest posted day instead of 0.
+
+### Upgrading
+Update through HACS and restart Home Assistant. No setup changes are needed. The stuck day is fixed on the first refresh after updating.
+
 ## v0.2.1 — Bill to date
 
 ### Added

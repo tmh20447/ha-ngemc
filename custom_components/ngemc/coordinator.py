@@ -167,6 +167,10 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
                 usage = await self.client.async_get_daily_usage(
                     self.account, start, today - timedelta(days=1)
                 )
+                # The portal lists the latest day as 0 kWh until it is posted;
+                # leave such trailing days out so they're picked up later.
+                while usage and usage[-1].kwh == 0:
+                    usage.pop()
                 if usage:
                     await self._async_insert_series(
                         self._statistic_id,
@@ -490,15 +494,47 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
         unit: str,
         unit_class: str | None,
     ) -> None:
-        last_start_ts, running_sum = await self._last_statistic(stat_id)
+        if not usage:
+            return
+        # Rewrite every fetched day (not only days after the newest stored one), so a
+        # day first stored early or incomplete is corrected once the portal posts it.
+        # The running sum continues from the last point before the first fetched day.
+        first = dt_util.start_of_local_day(
+            datetime(usage[0].day.year, usage[0].day.month, usage[0].day.day)
+        )
+        rows = await get_instance(self.hass).async_add_executor_job(
+            statistics_during_period,
+            self.hass,
+            first - timedelta(days=45),
+            first,
+            {stat_id},
+            "hour",
+            None,
+            {"sum"},
+        )
+        prior = rows.get(stat_id) or []
+        if prior:
+            running_sum = float(prior[-1].get("sum") or 0.0)
+        else:
+            last_start_ts, _ = await self._last_statistic(stat_id)
+            if last_start_ts is not None and last_start_ts >= first.timestamp():
+                # Stored data overlaps but nothing precedes it within reach: don't
+                # rewrite (it would restart the sum); fall back to appending only.
+                last_start_ts, running_sum = await self._last_statistic(stat_id)
+                usage = [
+                    d for d in usage
+                    if dt_util.start_of_local_day(
+                        datetime(d.day.year, d.day.month, d.day.day)
+                    ).timestamp() > last_start_ts
+                ]
+            else:
+                running_sum = 0.0
 
         points: list[StatisticData] = []
         for day in usage:
             start = dt_util.start_of_local_day(
                 datetime(day.day.year, day.day.month, day.day.day)
             )
-            if last_start_ts is not None and start.timestamp() <= last_start_ts:
-                continue
             amount = value(day)
             running_sum += amount
             points.append(StatisticData(start=start, state=amount, sum=running_sum))
