@@ -52,5 +52,12 @@ UPDATE_INTERVAL = timedelta(hours=6)
 # How many days of history to backfill on first run.
 INITIAL_BACKFILL_DAYS = 730  # the portal itself offers up to "2 Years"
 
+# The initial 2-year backfill runs in the background in small chunks so setup
+# never blocks (which would trip HA's startup watchdog) and memory stays flat.
+BACKFILL_CHUNK_DAYS = 30       # import history this many days per request
+BACKFILL_CHUNK_PAUSE = 2.0     # seconds to yield between chunks
+# Normal (post-backfill) refreshes only pull the most recent days.
+RECENT_SYNC_DAYS = 21
+
 # Statistic id prefixes (external statistics live under "<domain>:<...>")
 STAT_ID_PREFIX = f"{DOMAIN}:"

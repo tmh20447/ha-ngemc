@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
@@ -49,8 +50,11 @@ from .const import (
     CONF_USERNAME,
     DOMAIN,
     COST_VERSION,
+    BACKFILL_CHUNK_DAYS,
+    BACKFILL_CHUNK_PAUSE,
     FIRST_BILL_PERIOD_DAYS,
     INITIAL_BACKFILL_DAYS,
+    RECENT_SYNC_DAYS,
     UPDATE_INTERVAL,
 )
 
@@ -85,6 +89,8 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             meter=entry.data.get(CONF_METER, ""),
             service_address=entry.data.get(CONF_SERVICE_ADDRESS, ""),
         )
+        # Guards the one-time history import so it never runs twice at once.
+        self._backfilling = False
 
     async def async_close(self) -> None:
         """Close the private HTTP session."""
@@ -113,7 +119,17 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
         return f" {addr}" if addr else ""
 
     async def _async_update_data(self) -> dict:
+        """Regular (fast) refresh.
+
+        The heavy two-year history import is NOT done here — it runs once in a
+        background task (see :meth:`_async_backfill`). Doing it inline would block
+        config-entry setup long enough for HA's startup watchdog to kill core,
+        which on a memory-tight box turns into a boot loop. This path only logs in,
+        reads the account/bills, and (once the backfill is complete) appends the
+        most recent days.
+        """
         bills: list[Bill] = []
+        usage: list[DailyUsage] = []
         try:
             await self.client.async_login()
             # Refresh account identifiers in case the meter changed.
@@ -126,17 +142,37 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             except NgemcApiError as err:
                 _LOGGER.warning("Could not read NGEMC billing history: %s", err)
 
-            full_rebuild = await self._cost_needs_full_rebuild()
-            cost_start = self._cost_window_start(bills)
-            start = await self._statistics_start_date()
-            if full_rebuild:
-                start = dt_util.now().date() - timedelta(days=INITIAL_BACKFILL_DAYS)
-            elif cost_start is not None:
-                start = min(start, cost_start)
-            today = dt_util.now().date()
-            usage = await self.client.async_get_daily_usage(
-                self.account, start, today - timedelta(days=1)
+            stored = await self._store.async_load() or {}
+            done = bool(stored.get("backfill_done")) and (
+                stored.get("cost_version") == COST_VERSION
             )
+            today = dt_util.now().date()
+
+            if done:
+                # Append only the most recent days onto the existing series.
+                resume = await self._statistics_start_date()
+                start = max(resume, today - timedelta(days=RECENT_SYNC_DAYS))
+                usage = await self.client.async_get_daily_usage(
+                    self.account, start, today - timedelta(days=1)
+                )
+                if usage:
+                    await self._async_insert_series(
+                        self._statistic_id,
+                        usage,
+                        lambda day: day.kwh,
+                        name=f"NGEMC energy{self._name_suffix}",
+                        unit=UnitOfEnergy.KILO_WATT_HOUR,
+                        unit_class=EnergyConverter.UNIT_CLASS,
+                    )
+                    await self._async_rebuild_cost(
+                        usage, bills, self._cost_window_start(bills)
+                    )
+            elif not self._backfilling:
+                # Kick off the one-time deep history import in the background so
+                # this refresh (and setup) returns immediately.
+                self.entry.async_create_background_task(
+                    self.hass, self._async_backfill(), "ngemc_history_backfill"
+                )
         except NgemcInvalidCredentials as err:
             # The portal rejected the password: ask the user to sign in again.
             raise ConfigEntryAuthFailed(str(err)) from err
@@ -144,22 +180,6 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             raise UpdateFailed(f"Authentication failed: {err}") from err
         except NgemcApiError as err:
             raise UpdateFailed(str(err)) from err
-
-        if usage:
-            await self._async_insert_series(
-                self._statistic_id,
-                usage,
-                lambda day: day.kwh,
-                name=f"NGEMC energy{self._name_suffix}",
-                unit=UnitOfEnergy.KILO_WATT_HOUR,
-                unit_class=EnergyConverter.UNIT_CLASS,
-            )
-            await self._async_rebuild_cost(
-                usage, bills, None if full_rebuild else cost_start
-            )
-            if full_rebuild and any(b.rate for b in bills):
-                # Only mark done once real bills were used; otherwise retry next time.
-                await self._store.async_save({"cost_version": COST_VERSION})
 
         latest = usage[-1] if usage else None
         rated = [b for b in bills if b.rate]
@@ -178,13 +198,127 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             "last_bill_date": last_bill.billing_date if last_bill else None,
             "last_bill_rate": round(last_bill.rate, 5) if last_bill else None,
             "bills_found": len(rated),
+            "backfill_complete": done,
         }
 
-    # ---- cost from billing history -------------------------------------------
+    # ---- one-time history backfill (background, chunked) ----------------------
 
-    async def _cost_needs_full_rebuild(self) -> bool:
-        stored = await self._store.async_load() or {}
-        return stored.get("cost_version") != COST_VERSION
+    async def _async_backfill(self) -> None:
+        """Import up to two years of history in small chunks, in the background.
+
+        Chunking + a short pause between chunks keeps peak memory and event-loop
+        time tiny, and running it off the setup path means a slow/failed import
+        can never take HA core down. Running sums are carried in-memory across
+        chunks (recorder writes are async, so get_last_statistics can't be used
+        mid-run)."""
+        if self._backfilling:
+            return
+        self._backfilling = True
+        try:
+            await self.client.async_login()
+            try:
+                self.account = await self.client.async_get_account_info()
+            except NgemcApiError:
+                pass
+            bills: list[Bill] = []
+            try:
+                bills = await self.client.async_get_bills()
+            except NgemcApiError:
+                pass
+
+            today = dt_util.now().date()
+            end = today - timedelta(days=1)
+            chunk_start = today - timedelta(days=INITIAL_BACKFILL_DAYS)
+            energy_sum = 0.0
+            cost_sum = 0.0
+            wrote_any = False
+
+            while chunk_start <= end:
+                chunk_end = min(
+                    chunk_start + timedelta(days=BACKFILL_CHUNK_DAYS - 1), end
+                )
+                try:
+                    usage = await self.client.async_get_daily_usage(
+                        self.account, chunk_start, chunk_end
+                    )
+                except NgemcApiError as err:
+                    _LOGGER.warning(
+                        "NGEMC backfill %s..%s failed, skipping: %s",
+                        chunk_start,
+                        chunk_end,
+                        err,
+                    )
+                    usage = []
+                if usage:
+                    energy_sum = self._write_chunk(
+                        self._statistic_id,
+                        usage,
+                        lambda day: day.kwh,
+                        energy_sum,
+                        name=f"NGEMC energy{self._name_suffix}",
+                        unit=UnitOfEnergy.KILO_WATT_HOUR,
+                        unit_class=EnergyConverter.UNIT_CLASS,
+                    )
+                    cost_sum = self._write_chunk(
+                        self._cost_statistic_id,
+                        usage,
+                        lambda day: round(day.kwh * self._rate_for(day.day, bills), 4),
+                        cost_sum,
+                        name=f"NGEMC energy cost{self._name_suffix}",
+                        unit=self.hass.config.currency,
+                        unit_class=None,
+                    )
+                    wrote_any = True
+                chunk_start = chunk_end + timedelta(days=1)
+                await asyncio.sleep(BACKFILL_CHUNK_PAUSE)
+
+            if wrote_any:
+                await self._store.async_save(
+                    {"backfill_done": True, "cost_version": COST_VERSION}
+                )
+                _LOGGER.info("NGEMC history backfill complete")
+                await self.async_request_refresh()
+        except NgemcInvalidCredentials:
+            _LOGGER.warning("NGEMC backfill stopped: credentials were rejected")
+        except Exception as err:  # noqa: BLE001 - a background task must not propagate
+            _LOGGER.warning("NGEMC history backfill did not finish: %s", err)
+        finally:
+            self._backfilling = False
+
+    def _write_chunk(
+        self,
+        stat_id: str,
+        usage: list[DailyUsage],
+        value: Callable[[DailyUsage], float],
+        running_sum: float,
+        *,
+        name: str,
+        unit: str,
+        unit_class: str | None,
+    ) -> float:
+        """Write one chunk of daily points, continuing ``running_sum``."""
+        points: list[StatisticData] = []
+        for day in usage:
+            start = dt_util.start_of_local_day(
+                datetime(day.day.year, day.day.month, day.day.day)
+            )
+            amount = value(day)
+            running_sum += amount
+            points.append(StatisticData(start=start, state=amount, sum=running_sum))
+        if points:
+            metadata = StatisticMetaData(
+                mean_type=StatisticMeanType.NONE,
+                has_sum=True,
+                name=name,
+                source=DOMAIN,
+                statistic_id=stat_id,
+                unit_class=unit_class,
+                unit_of_measurement=unit,
+            )
+            async_add_external_statistics(self.hass, metadata, points)
+        return running_sum
+
+    # ---- cost from billing history -------------------------------------------
 
     @staticmethod
     def _cost_window_start(bills: list[Bill]) -> date | None:
