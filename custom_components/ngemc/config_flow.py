@@ -8,7 +8,14 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.core import callback
+from homeassistant.helpers import selector
 import aiohttp
 
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
@@ -18,6 +25,8 @@ from .api import NgemcApiError, NgemcAuthError, NgemcClient
 from .const import (
     CONF_ACCOUNT,
     CONF_KEYMBR,
+    CONF_PRICE,
+    DEFAULT_PRICE,
     CONF_METER,
     CONF_PASSWORD,
     CONF_SERVICE_ADDRESS,
@@ -43,6 +52,12 @@ class NgemcConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._reauth_entry = None
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        """Return the options flow."""
+        return NgemcOptionsFlow()
 
     async def _validate(self, username: str, password: str) -> dict[str, Any]:
         """Log in and return the config-entry data, or raise."""
@@ -129,3 +144,29 @@ class NgemcConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=STEP_USER_SCHEMA,
             errors=errors,
         )
+
+
+class NgemcOptionsFlow(OptionsFlow):
+    """Options: the price used for the Energy dashboard cost statistic."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+
+        current = self.config_entry.options.get(CONF_PRICE, DEFAULT_PRICE)
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PRICE, default=current): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0,
+                        max=2,
+                        step=0.00001,
+                        mode=selector.NumberSelectorMode.BOX,
+                        unit_of_measurement=f"{self.hass.config.currency}/kWh",
+                    )
+                ),
+            }
+        )
+        return self.async_show_form(step_id="init", data_schema=schema)

@@ -46,6 +46,10 @@ class NgemcAuthError(NgemcError):
     """Raised when authentication fails (bad credentials or login changed)."""
 
 
+class NgemcInvalidCredentials(NgemcAuthError):
+    """Raised when the portal rejects the username or password."""
+
+
 class NgemcApiError(NgemcError):
     """Raised when a data request fails."""
 
@@ -250,7 +254,7 @@ class NgemcClient:
         # authenticated via the ASP.NET session, not a named auth cookie.
         login_marker = LOGIN_PATH.strip("/").lower()
         if login_marker and login_marker in final_url.lower():
-            raise NgemcAuthError("Incorrect username or password.")
+            raise NgemcInvalidCredentials("Incorrect username or password.")
         self._logged_in = True
 
     async def async_get_account_info(self) -> AccountInfo:

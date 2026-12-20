@@ -19,6 +19,7 @@ integration and doesn't use SmartHub, so this talks to the member self-service p
 
 - **Daily kWh** imported as long-term statistics → works in the **Energy dashboard**.
 - **Historical backfill** on first setup (the portal offers up to ~2 years).
+- **Daily cost** imported alongside it, so the Energy dashboard shows dollars, using a price you set.
 - Sensors for the latest day's usage, the latest meter reading, and the last usage date.
 - Resumes where it left off; re-auth flow if your password changes.
 - Interval (hourly) support is scaffolded for meters that expose it (see Roadmap).
@@ -52,9 +53,23 @@ directory and restart.
 
 ### Add it to the Energy dashboard
 
-**Settings → Dashboards → Energy → Add consumption** → pick the
-`NGEMC energy …` statistic. Historical data appears after the first backfill completes
-(it can take a few minutes).
+1. **Settings → Dashboards → Energy → Electricity grid → Add grid connection**.
+2. **Energy imported from grid**: pick the `NGEMC energy …` statistic.
+3. **Cost tracking**: choose **Use an entity tracking the total costs** and pick the
+   `NGEMC energy cost …` statistic.
+
+Historical data appears after the first backfill completes (it can take a few minutes).
+
+### Options: energy price
+
+**Settings → Devices & Services → North Georgia EMC → Configure** sets the price per kWh
+used for the cost statistic. The default is **$0.1104/kWh**: the Residential (RS) energy
+charge of 8.518¢ plus a Total Monthly Fuel Cost of about 2.52¢. NGEMC publishes a new fuel
+cost each month on its rate sheet, so update the price if you want the dashboard to track
+your bill closely.
+
+- A new price applies to days imported **after** you save it; past days keep their cost.
+- The flat monthly Grid Support Fee ($26.56) isn't per-kWh, so it isn't included.
 
 ## How it works
 
@@ -69,7 +84,8 @@ can use them.
 
 - Hourly/interval statistics for AMI meters (`GetIntervalData`) — client code is present;
   enablement is pending testing against meters that return interval data.
-- Cost and peak-kW sensors (the portal returns both).
+- Use the portal's own billed cost instead of a configured price, and add peak-kW sensors
+  (the portal returns both).
 
 ## Troubleshooting
 

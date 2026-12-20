@@ -30,9 +30,26 @@
   },
   "entity": {
     "sensor": {
-      "last_day_kwh": { "name": "Last day usage" },
-      "last_reading": { "name": "Meter reading" },
-      "last_usage_day": { "name": "Last usage date" }
+      "last_day_kwh": {
+        "name": "Last day usage"
+      },
+      "last_reading": {
+        "name": "Meter reading"
+      },
+      "last_usage_day": {
+        "name": "Last usage date"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "North Georgia EMC options",
+        "description": "Price used to calculate the cost statistic for the Energy dashboard. Use the RS energy charge plus the current Total Monthly Fuel Cost from NGEMC's monthly rate sheet. The flat Grid Support Fee isn't included. A new price applies to days imported after you save it.",
+        "data": {
+          "price_per_kwh": "Energy price per kWh"
+        }
+      }
     }
   }
 }

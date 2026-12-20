@@ -1,12 +1,17 @@
 {
   "domain": "ngemc",
   "name": "North Georgia EMC",
-  "codeowners": ["@tmh20447"],
+  "codeowners": [
+    "@tmh20447"
+  ],
   "config_flow": true,
+  "dependencies": [
+    "recorder"
+  ],
   "documentation": "https://github.com/tmh20447/ha-ngemc",
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/tmh20447/ha-ngemc/issues",
   "requirements": [],
-  "version": "0.1.4"
+  "version": "0.1.5"
 }

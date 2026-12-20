@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
+
+import aiohttp
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.models import (
@@ -18,8 +21,7 @@ from homeassistant.components.recorder.statistics import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
-import aiohttp
-
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -30,6 +32,7 @@ from .api import (
     DailyUsage,
     NgemcApiError,
     NgemcAuthError,
+    NgemcInvalidCredentials,
     NgemcClient,
 )
 from .const import (
@@ -37,6 +40,8 @@ from .const import (
     CONF_ACCOUNT,
     CONF_METER,
     CONF_PASSWORD,
+    CONF_PRICE,
+    DEFAULT_PRICE,
     CONF_SERVICE_ADDRESS,
     CONF_USERNAME,
     DOMAIN,
@@ -81,9 +86,25 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             await self.session.close()
 
     @property
+    def _meter_key(self) -> str:
+        return (self.account.meter or self.account.member_sep.replace("-", "_")).lower()
+
+    @property
     def _statistic_id(self) -> str:
-        meter = self.account.meter or self.account.member_sep.replace("-", "_")
-        return f"{DOMAIN}:energy_consumption_{meter}".lower()
+        return f"{DOMAIN}:energy_consumption_{self._meter_key}"
+
+    @property
+    def _cost_statistic_id(self) -> str:
+        return f"{DOMAIN}:energy_cost_{self._meter_key}"
+
+    @property
+    def price(self) -> float:
+        return float(self.entry.options.get(CONF_PRICE, DEFAULT_PRICE))
+
+    @property
+    def _name_suffix(self) -> str:
+        addr = self.account.service_address
+        return f" {addr}" if addr else ""
 
     async def _async_update_data(self) -> dict:
         try:
@@ -99,6 +120,9 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             usage = await self.client.async_get_daily_usage(
                 self.account, start, today - timedelta(days=1)
             )
+        except NgemcInvalidCredentials as err:
+            # The portal rejected the password: ask the user to sign in again.
+            raise ConfigEntryAuthFailed(str(err)) from err
         except NgemcAuthError as err:
             raise UpdateFailed(f"Authentication failed: {err}") from err
         except NgemcApiError as err:
@@ -114,29 +138,13 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             "last_reading": latest.end_reading if latest else None,
             "days_available": len(usage),
             "statistic_id": self._statistic_id,
+            "cost_statistic_id": self._cost_statistic_id,
+            "price_per_kwh": self.price,
             "service_address": self.account.service_address,
         }
 
-    async def _statistics_start_date(self) -> date:
-        """Resume right after the last stored statistic, else backfill."""
-        last = await get_instance(self.hass).async_add_executor_job(
-            get_last_statistics,
-            self.hass,
-            1,
-            self._statistic_id,
-            True,
-            {"start"},
-        )
-        if last and last.get(self._statistic_id):
-            last_start = last[self._statistic_id][0]["start"]
-            last_dt = dt_util.utc_from_timestamp(last_start)
-            return dt_util.as_local(last_dt).date()
-        return dt_util.now().date() - timedelta(days=INITIAL_BACKFILL_DAYS)
-
-    async def _async_insert_statistics(self, usage: list[DailyUsage]) -> None:
-        """Insert daily usage as external statistics for the Energy dashboard."""
-        stat_id = self._statistic_id
-
+    async def _last_statistic(self, stat_id: str) -> tuple[float | None, float]:
+        """Return (start timestamp, running sum) of the newest stored point."""
         last = await get_instance(self.hass).async_add_executor_job(
             get_last_statistics,
             self.hass,
@@ -145,11 +153,53 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             True,
             {"sum", "start"},
         )
-        running_sum = 0.0
-        last_start_ts: float | None = None
         if last and last.get(stat_id):
-            running_sum = float(last[stat_id][0].get("sum") or 0.0)
-            last_start_ts = last[stat_id][0]["start"]
+            row = last[stat_id][0]
+            return row["start"], float(row.get("sum") or 0.0)
+        return None, 0.0
+
+    async def _statistics_start_date(self) -> date:
+        """Resume after the older of the two statistics, else backfill."""
+        starts = [
+            (await self._last_statistic(stat_id))[0]
+            for stat_id in (self._statistic_id, self._cost_statistic_id)
+        ]
+        if any(ts is None for ts in starts):
+            return dt_util.now().date() - timedelta(days=INITIAL_BACKFILL_DAYS)
+        oldest = min(starts)
+        return dt_util.as_local(dt_util.utc_from_timestamp(oldest)).date()
+
+    async def _async_insert_statistics(self, usage: list[DailyUsage]) -> None:
+        """Insert daily kWh and cost as external statistics for the Energy dashboard."""
+        price = self.price
+        await self._async_insert_series(
+            self._statistic_id,
+            usage,
+            lambda day: day.kwh,
+            name=f"NGEMC energy{self._name_suffix}",
+            unit=UnitOfEnergy.KILO_WATT_HOUR,
+            unit_class=EnergyConverter.UNIT_CLASS,
+        )
+        await self._async_insert_series(
+            self._cost_statistic_id,
+            usage,
+            lambda day: round(day.kwh * price, 4),
+            name=f"NGEMC energy cost{self._name_suffix}",
+            unit=self.hass.config.currency,
+            unit_class=None,
+        )
+
+    async def _async_insert_series(
+        self,
+        stat_id: str,
+        usage: list[DailyUsage],
+        value: Callable[[DailyUsage], float],
+        *,
+        name: str,
+        unit: str,
+        unit_class: str | None,
+    ) -> None:
+        last_start_ts, running_sum = await self._last_statistic(stat_id)
 
         points: list[StatisticData] = []
         for day in usage:
@@ -158,10 +208,9 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             )
             if last_start_ts is not None and start.timestamp() <= last_start_ts:
                 continue
-            running_sum += day.kwh
-            points.append(
-                StatisticData(start=start, state=day.kwh, sum=running_sum)
-            )
+            amount = value(day)
+            running_sum += amount
+            points.append(StatisticData(start=start, state=amount, sum=running_sum))
 
         if not points:
             return
@@ -169,11 +218,11 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
         metadata = StatisticMetaData(
             mean_type=StatisticMeanType.NONE,
             has_sum=True,
-            name=f"NGEMC energy{' ' + self.account.service_address if self.account.service_address else ''}",
+            name=name,
             source=DOMAIN,
             statistic_id=stat_id,
-            unit_class=EnergyConverter.UNIT_CLASS,
-            unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            unit_class=unit_class,
+            unit_of_measurement=unit,
         )
         async_add_external_statistics(self.hass, metadata, points)
-        _LOGGER.debug("Inserted %d NGEMC daily statistics into %s", len(points), stat_id)
+        _LOGGER.debug("Inserted %d NGEMC statistics into %s", len(points), stat_id)

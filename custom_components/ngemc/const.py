@@ -17,6 +17,11 @@ CONF_KEYMBR = "keymbr"
 CONF_METER = "meter"
 CONF_SERVICE_ADDRESS = "service_address"
 
+# Options
+CONF_PRICE = "price_per_kwh"
+# NGEMC Residential (RS) energy charge 8.518c + monthly fuel cost (~2.52c, Sept 2026)
+DEFAULT_PRICE = 0.1104
+
 # The NGEMC member self-service portal (SEDC / DNN based)
 BASE_URL = "https://billing.ngemc.com/onlineportal"
 LOGIN_PATH = "/Customer-Login"

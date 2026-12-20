@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.1.5 — Energy cost tracking
+
+### Added
+- **Cost statistic for the Energy dashboard.** Alongside `NGEMC energy …`, the integration now imports `NGEMC energy cost …` (daily kWh × your price). Pick it under the grid connection's **Cost tracking → Use an entity tracking the total costs**. On first run after updating, it backfills cost for your full usage history.
+- **Price option.** **Configure** on the integration sets the price per kWh. Default $0.1104 (NGEMC RS energy charge 8.518¢ + ~2.52¢ monthly fuel cost). A new price applies to days imported after you save it.
+- **Re-login prompt.** If NGEMC rejects your password, Home Assistant now shows a repair asking you to sign in again, instead of failing silently in the log.
+
+### Fixed
+- Declares its dependency on Home Assistant's recorder, which the hassfest validator requires.
+
+### Upgrading
+Update through HACS and restart Home Assistant, then add the cost statistic to your Energy dashboard grid connection.
+
 ## v0.1.4 — Fix Energy statistics import on current Home Assistant
 
 ### Fixed
