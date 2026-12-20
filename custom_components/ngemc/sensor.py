@@ -33,6 +33,8 @@ class NgemcSensorDescription(SensorEntityDescription):
     """Describes an NGEMC sensor."""
 
     value_fn: Callable[[dict], float | date | None]
+    # Unit built from HA's configured currency: "" -> "USD", "/kWh" -> "USD/kWh"
+    currency_unit: str | None = None
 
 
 SENSORS: tuple[NgemcSensorDescription, ...] = (
@@ -51,6 +53,20 @@ SENSORS: tuple[NgemcSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
         value_fn=lambda d: d.get("last_reading"),
+    ),
+    NgemcSensorDescription(
+        key="last_bill_amount",
+        translation_key="last_bill_amount",
+        device_class=SensorDeviceClass.MONETARY,
+        currency_unit="",
+        value_fn=lambda d: d.get("last_bill_amount"),
+    ),
+    NgemcSensorDescription(
+        key="last_bill_rate",
+        translation_key="last_bill_rate",
+        currency_unit="/kWh",
+        suggested_display_precision=4,
+        value_fn=lambda d: d.get("last_bill_rate"),
     ),
     NgemcSensorDescription(
         key="last_usage_day",
@@ -99,6 +115,23 @@ class NgemcSensor(CoordinatorEntity[NgemcCoordinator], SensorEntity):
             manufacturer="North Georgia EMC",
             entry_type=DeviceEntryType.SERVICE,
         )
+
+    @property
+    def native_unit_of_measurement(self) -> str | None:
+        if self.entity_description.currency_unit is not None:
+            return f"{self.hass.config.currency}{self.entity_description.currency_unit}"
+        return self.entity_description.native_unit_of_measurement
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        if self.entity_description.key != "last_bill_amount":
+            return None
+        data = self.coordinator.data or {}
+        return {
+            "billing_date": data.get("last_bill_date"),
+            "kwh": data.get("last_bill_kwh"),
+            "bills_found": data.get("bills_found"),
+        }
 
     @property
     def native_value(self) -> float | date | None:

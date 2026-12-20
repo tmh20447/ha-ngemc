@@ -23,6 +23,7 @@ from datetime import date, datetime
 import aiohttp
 
 from .const import (
+    ACCOUNT_HISTORY_PATH,
     BASE_URL,
     DAILY_USAGE_API,
     INTERVAL_CHECK_API,
@@ -35,6 +36,9 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 _INPUT_RE = re.compile(r"<input\b[^>]*>", re.IGNORECASE)
+_ROW_RE = re.compile(r"<tr\b[^>]*>(.*?)</tr>", re.IGNORECASE | re.DOTALL)
+_CELL_RE = re.compile(r"<t[dh]\b[^>]*>(.*?)</t[dh]>", re.IGNORECASE | re.DOTALL)
+_TAG_RE = re.compile(r"<[^>]+>")
 _ATTR_RE = re.compile(r"""(\w[\w:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 
 
@@ -73,6 +77,22 @@ class DailyUsage:
     kwh: float
     end_reading: float | None = None
     generation_kwh: float = 0.0
+
+
+@dataclass
+class Bill:
+    """One bill from the portal's Billing History."""
+
+    billing_date: date
+    read_date: date
+    kwh: float
+    amount: float
+    bill_type: str
+
+    @property
+    def rate(self) -> float | None:
+        """Effective all-in price per kWh (fees and taxes included)."""
+        return self.amount / self.kwh if self.kwh > 0 and self.amount > 0 else None
 
 
 @dataclass
@@ -287,6 +307,23 @@ class NgemcClient:
             service_address=_find_hidden_by_suffix(page, "hdnsvcaddr") or "",
         )
 
+    async def async_get_bills(self) -> list[Bill]:
+        """Read Billing History (Account History page), oldest first.
+
+        Rows are: View | Billing Date | Due Date | Meter Read Date | kWh | Bill Type |
+        Bill Amount. Rows that don't fit that shape (headers, payments) are skipped.
+        """
+        if not self._logged_in:
+            await self.async_login()
+        try:
+            async with self._session.get(
+                BASE_URL + ACCOUNT_HISTORY_PATH, headers=self._headers, allow_redirects=True
+            ) as resp:
+                page = await resp.text()
+        except aiohttp.ClientError as err:
+            raise NgemcApiError(f"Could not load the billing history: {err}") from err
+        return parse_bills(page)
+
     async def _post_json(self, path: str, payload: dict) -> dict:
         headers = {
             **self._headers,
@@ -404,6 +441,37 @@ class NgemcClient:
         return results
 
 
+def parse_bills(page_html: str) -> list[Bill]:
+    """Parse the Billing History table into bills, oldest first."""
+    bills: list[Bill] = []
+    seen: set[tuple] = set()
+    for row in _ROW_RE.findall(page_html):
+        cells = [
+            html.unescape(_TAG_RE.sub(" ", c)).replace("\xa0", " ").strip()
+            for c in _CELL_RE.findall(row)
+        ]
+        cells = [" ".join(c.split()) for c in cells]
+        # Find the run: billing date, due date, read date, kWh, type, $amount
+        for i in range(len(cells) - 5):
+            billing, _due, read, kwh, btype, amount = cells[i : i + 6]
+            b_date, r_date = _parse_date(billing), _parse_date(read)
+            if b_date is None or r_date is None or _parse_date(_due) is None:
+                continue
+            if not amount.lstrip("-").startswith("$"):
+                continue
+            kwh_val = _to_float(kwh)
+            amt_val = _to_float(amount.replace("$", ""))
+            if kwh_val is None or amt_val is None:
+                continue
+            key = (b_date, r_date, kwh_val, amt_val)
+            if key not in seen:
+                seen.add(key)
+                bills.append(Bill(b_date, r_date, kwh_val, amt_val, btype.upper()))
+            break
+    bills.sort(key=lambda b: (b.read_date, b.billing_date))
+    return bills
+
+
 def _to_float(value: object) -> float | None:
     if value is None:
         return None
@@ -417,7 +485,7 @@ def _parse_date(value: object) -> date | None:
     if not value:
         return None
     text = str(value).strip()
-    for fmt in ("%m/%d/%Y", "%Y-%m-%d", "%m/%d/%Y %I:%M:%S %p", "%m/%d/%Y %H:%M:%S"):
+    for fmt in ("%m/%d/%Y", "%m/%d/%y", "%Y-%m-%d", "%m/%d/%Y %I:%M:%S %p", "%m/%d/%Y %H:%M:%S"):
         try:
             return datetime.strptime(text, fmt).date()
         except ValueError:

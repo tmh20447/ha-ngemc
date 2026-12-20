@@ -17,18 +17,21 @@ from homeassistant.components.recorder.models import (
 from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
     get_last_statistics,
+    statistics_during_period,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter
 
 from .api import (
     AccountInfo,
+    Bill,
     DailyUsage,
     NgemcApiError,
     NgemcAuthError,
@@ -45,6 +48,8 @@ from .const import (
     CONF_SERVICE_ADDRESS,
     CONF_USERNAME,
     DOMAIN,
+    COST_VERSION,
+    FIRST_BILL_PERIOD_DAYS,
     INITIAL_BACKFILL_DAYS,
     UPDATE_INTERVAL,
 )
@@ -63,6 +68,7 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             update_interval=UPDATE_INTERVAL,
         )
         self.entry = entry
+        self._store: Store[dict] = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
         # Private session + cookie jar: the portal is cookie-authenticated and
         # must not share (or clear) the cookies of HA's global session.
         self.session = async_create_clientsession(
@@ -107,6 +113,7 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
         return f" {addr}" if addr else ""
 
     async def _async_update_data(self) -> dict:
+        bills: list[Bill] = []
         try:
             await self.client.async_login()
             # Refresh account identifiers in case the meter changed.
@@ -114,8 +121,18 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
                 self.account = await self.client.async_get_account_info()
             except NgemcApiError:
                 pass  # keep the stored identifiers
+            try:
+                bills = await self.client.async_get_bills()
+            except NgemcApiError as err:
+                _LOGGER.warning("Could not read NGEMC billing history: %s", err)
 
+            full_rebuild = await self._cost_needs_full_rebuild()
+            cost_start = self._cost_window_start(bills)
             start = await self._statistics_start_date()
+            if full_rebuild:
+                start = dt_util.now().date() - timedelta(days=INITIAL_BACKFILL_DAYS)
+            elif cost_start is not None:
+                start = min(start, cost_start)
             today = dt_util.now().date()
             usage = await self.client.async_get_daily_usage(
                 self.account, start, today - timedelta(days=1)
@@ -129,9 +146,23 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             raise UpdateFailed(str(err)) from err
 
         if usage:
-            await self._async_insert_statistics(usage)
+            await self._async_insert_series(
+                self._statistic_id,
+                usage,
+                lambda day: day.kwh,
+                name=f"NGEMC energy{self._name_suffix}",
+                unit=UnitOfEnergy.KILO_WATT_HOUR,
+                unit_class=EnergyConverter.UNIT_CLASS,
+            )
+            await self._async_rebuild_cost(
+                usage, bills, None if full_rebuild else cost_start
+            )
+            if full_rebuild:
+                await self._store.async_save({"cost_version": COST_VERSION})
 
         latest = usage[-1] if usage else None
+        rated = [b for b in bills if b.rate]
+        last_bill = rated[-1] if rated else None
         return {
             "last_day": latest.day if latest else None,
             "last_day_kwh": latest.kwh if latest else None,
@@ -141,7 +172,105 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
             "cost_statistic_id": self._cost_statistic_id,
             "price_per_kwh": self.price,
             "service_address": self.account.service_address,
+            "last_bill_amount": last_bill.amount if last_bill else None,
+            "last_bill_kwh": last_bill.kwh if last_bill else None,
+            "last_bill_date": last_bill.billing_date if last_bill else None,
+            "last_bill_rate": round(last_bill.rate, 5) if last_bill else None,
+            "bills_found": len(rated),
         }
+
+    # ---- cost from billing history -------------------------------------------
+
+    async def _cost_needs_full_rebuild(self) -> bool:
+        stored = await self._store.async_load() or {}
+        return stored.get("cost_version") != COST_VERSION
+
+    @staticmethod
+    def _cost_window_start(bills: list[Bill]) -> date | None:
+        """First day of the newest billed period: everything from here is recomputed.
+
+        Days after the newest bill are estimates at that bill's rate; when the next
+        bill posts they fall inside its period and get recomputed with the real rate.
+        """
+        rated = [b for b in bills if b.rate]
+        if not rated:
+            return None
+        newest = rated[-1]
+        older = [b for b in bills if b.read_date < newest.read_date]
+        if older:
+            return older[-1].read_date + timedelta(days=1)
+        return newest.read_date - timedelta(days=FIRST_BILL_PERIOD_DAYS)
+
+    def _rate_for(self, day: date, bills: list[Bill]) -> float:
+        """All-in $/kWh for a day: the rate of the bill whose period covers it."""
+        fallback = self.price
+        if not bills:
+            return fallback
+        first = bills[0]
+        if first.rate:
+            period_start = first.read_date - timedelta(days=FIRST_BILL_PERIOD_DAYS)
+        else:
+            period_start = first.read_date  # e.g. a NEW READING row: service started here
+        if day <= period_start:
+            return fallback
+        for bill in bills:
+            if day <= bill.read_date:
+                return bill.rate or fallback
+        rated = [b for b in bills if b.rate]
+        return rated[-1].rate if rated else fallback  # not billed yet: estimate
+
+    async def _async_rebuild_cost(
+        self, usage: list[DailyUsage], bills: list[Bill], window_start: date | None
+    ) -> None:
+        """Write the cost statistic from billed rates.
+
+        window_start=None rebuilds the whole series; otherwise days from window_start
+        on are rewritten, continuing the running sum from the day before it.
+        """
+        stat_id = self._cost_statistic_id
+        running = 0.0
+        if window_start is not None:
+            boundary = dt_util.start_of_local_day(
+                datetime(window_start.year, window_start.month, window_start.day)
+            )
+            rows = await get_instance(self.hass).async_add_executor_job(
+                statistics_during_period,
+                self.hass,
+                boundary - timedelta(days=45),
+                boundary,
+                {stat_id},
+                "hour",
+                None,
+                {"sum"},
+            )
+            prior = rows.get(stat_id) or []
+            if prior:
+                running = float(prior[-1].get("sum") or 0.0)
+            else:
+                window_start = None  # nothing to continue from: rebuild all
+        points: list[StatisticData] = []
+        for day in usage:
+            if window_start is not None and day.day < window_start:
+                continue
+            start = dt_util.start_of_local_day(
+                datetime(day.day.year, day.day.month, day.day.day)
+            )
+            amount = round(day.kwh * self._rate_for(day.day, bills), 4)
+            running += amount
+            points.append(StatisticData(start=start, state=amount, sum=running))
+        if not points:
+            return
+        metadata = StatisticMetaData(
+            mean_type=StatisticMeanType.NONE,
+            has_sum=True,
+            name=f"NGEMC energy cost{self._name_suffix}",
+            source=DOMAIN,
+            statistic_id=stat_id,
+            unit_class=None,
+            unit_of_measurement=self.hass.config.currency,
+        )
+        async_add_external_statistics(self.hass, metadata, points)
+        _LOGGER.debug("Wrote %d NGEMC cost points from %s", len(points), points[0]["start"])
 
     async def _last_statistic(self, stat_id: str) -> tuple[float | None, float]:
         """Return (start timestamp, running sum) of the newest stored point."""
@@ -159,35 +288,11 @@ class NgemcCoordinator(DataUpdateCoordinator[dict]):
         return None, 0.0
 
     async def _statistics_start_date(self) -> date:
-        """Resume after the older of the two statistics, else backfill."""
-        starts = [
-            (await self._last_statistic(stat_id))[0]
-            for stat_id in (self._statistic_id, self._cost_statistic_id)
-        ]
-        if any(ts is None for ts in starts):
+        """Resume after the newest stored energy statistic, else backfill."""
+        last_start, _ = await self._last_statistic(self._statistic_id)
+        if last_start is None:
             return dt_util.now().date() - timedelta(days=INITIAL_BACKFILL_DAYS)
-        oldest = min(starts)
-        return dt_util.as_local(dt_util.utc_from_timestamp(oldest)).date()
-
-    async def _async_insert_statistics(self, usage: list[DailyUsage]) -> None:
-        """Insert daily kWh and cost as external statistics for the Energy dashboard."""
-        price = self.price
-        await self._async_insert_series(
-            self._statistic_id,
-            usage,
-            lambda day: day.kwh,
-            name=f"NGEMC energy{self._name_suffix}",
-            unit=UnitOfEnergy.KILO_WATT_HOUR,
-            unit_class=EnergyConverter.UNIT_CLASS,
-        )
-        await self._async_insert_series(
-            self._cost_statistic_id,
-            usage,
-            lambda day: round(day.kwh * price, 4),
-            name=f"NGEMC energy cost{self._name_suffix}",
-            unit=self.hass.config.currency,
-            unit_class=None,
-        )
+        return dt_util.as_local(dt_util.utc_from_timestamp(last_start)).date()
 
     async def _async_insert_series(
         self,

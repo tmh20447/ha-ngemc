@@ -19,7 +19,8 @@ integration and doesn't use SmartHub, so this talks to the member self-service p
 
 - **Daily kWh** imported as long-term statistics → works in the **Energy dashboard**.
 - **Historical backfill** on first setup (the portal offers up to ~2 years).
-- **Daily cost** imported alongside it, so the Energy dashboard shows dollars, using a price you set.
+- **Daily cost from your actual bills**: each day is priced at the all-in rate of the bill that covers it, so monthly totals match what NGEMC charged (fees and taxes included).
+- Sensors for your last bill amount and its effective rate per kWh.
 - Sensors for the latest day's usage, the latest meter reading, and the last usage date.
 - Resumes where it left off; re-auth flow if your password changes.
 - Interval (hourly) support is scaffolded for meters that expose it (see Roadmap).
@@ -60,16 +61,23 @@ directory and restart.
 
 Historical data appears after the first backfill completes (it can take a few minutes).
 
-### Options: energy price
+### How cost is calculated
 
-**Settings → Devices & Services → North Georgia EMC → Configure** sets the price per kWh
-used for the cost statistic. The default is **$0.1104/kWh**: the Residential (RS) energy
-charge of 8.518¢ plus a Total Monthly Fuel Cost of about 2.52¢. NGEMC publishes a new fuel
-cost each month on its rate sheet, so update the price if you want the dashboard to track
-your bill closely.
+The integration reads your **Billing History** from the member portal. For each bill it
+works out an all-in rate: bill amount ÷ bill kWh, which includes the Grid Support Fee,
+fuel cost and taxes. Each day's kWh is priced at the rate of the bill whose period
+covers that day, so each month's cost in the Energy dashboard adds up to the real bill.
 
-- A new price applies to days imported **after** you save it; past days keep their cost.
-- The flat monthly Grid Support Fee ($26.56) isn't per-kWh, so it isn't included.
+- Days since your latest bill are **estimates** at that bill's rate. When the next bill
+  posts, those days are recalculated with the real rate.
+- The portal's usage data has no dollar amounts (cost display is off for residential
+  accounts), which is why the bills are used.
+
+### Options: fallback price
+
+**Settings → Devices & Services → North Georgia EMC → Configure** sets a fallback price
+per kWh (default **$0.1104**), used only for days no bill covers, such as usage history
+from before your first bill.
 
 ## How it works
 
@@ -84,8 +92,7 @@ can use them.
 
 - Hourly/interval statistics for AMI meters (`GetIntervalData`) — client code is present;
   enablement is pending testing against meters that return interval data.
-- Use the portal's own billed cost instead of a configured price, and add peak-kW sensors
-  (the portal returns both).
+- Peak-kW and daily temperature sensors (the portal returns both).
 
 ## Troubleshooting
 

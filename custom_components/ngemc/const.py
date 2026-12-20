@@ -17,8 +17,14 @@ CONF_KEYMBR = "keymbr"
 CONF_METER = "meter"
 CONF_SERVICE_ADDRESS = "service_address"
 
+# Cost statistic: version of the calculation. Bumping it rebuilds the whole series once.
+COST_VERSION = 2  # 2 = billed rate per bill period (v0.1.8)
+# Assumed length of the oldest bill's period when no earlier read date is known.
+FIRST_BILL_PERIOD_DAYS = 31
+
 # Options
 CONF_PRICE = "price_per_kwh"
+# Fallback price for days no bill covers (before your first bill).
 # NGEMC Residential (RS) energy charge 8.518c + monthly fuel cost (~2.52c, Sept 2026)
 DEFAULT_PRICE = 0.1104
 
@@ -26,6 +32,7 @@ DEFAULT_PRICE = 0.1104
 BASE_URL = "https://billing.ngemc.com/onlineportal"
 LOGIN_PATH = "/Customer-Login"
 USAGE_HISTORY_PATH = "/My-Account/Usage-History"
+ACCOUNT_HISTORY_PATH = "/My-Account/Account-History"
 DAILY_USAGE_API = "/DesktopModules/MeterUsage/API/MeterData.aspx/GetDailyUsageData"
 INTERVAL_CHECK_API = (
     "/DesktopModules/MeterUsage/API/MeterData.aspx/CheckIntervalUsageDataAvailability"

@@ -38,6 +38,12 @@
       },
       "last_usage_day": {
         "name": "Last usage date"
+      },
+      "last_bill_amount": {
+        "name": "Last bill"
+      },
+      "last_bill_rate": {
+        "name": "Electricity rate"
       }
     }
   },
@@ -45,9 +51,9 @@
     "step": {
       "init": {
         "title": "North Georgia EMC options",
-        "description": "Price used to calculate the cost statistic for the Energy dashboard. Use the RS energy charge plus the current Total Monthly Fuel Cost from NGEMC's monthly rate sheet. The flat Grid Support Fee isn't included. A new price applies to days imported after you save it.",
+        "description": "The cost statistic uses your actual NGEMC bills: each day's kWh is priced at the all-in rate of the bill that covers it (bill amount divided by bill kWh, so fees and taxes are included). Days you haven't been billed for yet use your latest bill's rate and are corrected when the next bill posts. This price is only used for days no bill covers, such as before your first bill.",
         "data": {
-          "price_per_kwh": "Energy price per kWh"
+          "price_per_kwh": "Fallback price per kWh"
         }
       }
     }

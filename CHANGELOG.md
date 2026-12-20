@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.1.8 — Cost from your actual bills
+
+### Changed
+- **The cost statistic now comes from your NGEMC bills, not a set price.** The integration reads Billing History from the member portal and prices each day at the all-in rate of the bill that covers it (bill amount ÷ bill kWh), so each month adds up to what you were actually charged, fees and taxes included. Days since your latest bill are estimated at that bill's rate and recalculated when the next bill posts.
+- The price under **Configure** is now only a fallback for days no bill covers (for example, usage from before your first bill).
+- On the first refresh after updating, the whole cost history is recalculated this way.
+
+### Added
+- **Last bill** sensor (amount, with billing date and kWh as attributes) and **Electricity rate** sensor (the last bill's all-in $/kWh).
+
+### Upgrading
+Update through HACS and restart Home Assistant. No setup changes are needed; the Energy dashboard keeps using the same cost statistic.
+
 ## v0.1.7 — Diagnostics download
 
 ### Added
