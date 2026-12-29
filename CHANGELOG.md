@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.3 — Mask the password field
+
+### Changed
+- The portal password in the setup and reauthentication forms now uses a password field, so it's hidden as you type and treated as a secret. No functional change.
+
+### Upgrading
+Update through HACS and restart Home Assistant. No setup changes are needed.
+
 ## v0.2.2 — Fix the latest day stuck at 0 kWh
 
 ### Fixed
